@@ -6,6 +6,7 @@
 # Each round also collects the newest aerodrome forecast (TAF) for each Canadian aerodrome (scripts/build-taf.mjs).
 # Each round also collects the newest weather report from each Canadian aerodrome (scripts/build-metar.mjs) and the
 # past six hours of pilot reports over Canada (scripts/build-pirep.mjs).
+# Each round also collects the newest report from every buoy and coastal marine station (scripts/build-buoys.mjs).
 # Each run also checks for a new daily snow and ice analysis (scripts/build-snow.mjs) and publishes it beside them.
 # GitHub's own timer proved unreliable here, so each run collects six times, ten minutes apart, and then
 # starts the next run itself. The hourly timer is only a backup that restarts the chain if it ever breaks.
@@ -46,6 +47,7 @@ jobs:
             node scripts/build-pirep.mjs out/pireps.json || echo "pilot reports failed this round"
             node scripts/build-winds.mjs out/winds.json || echo "upper winds failed this round"
             node scripts/build-gfa.mjs out/gfa.json || echo "area forecasts failed this round"
+            node scripts/build-buoys.mjs out/buoys.json || echo "buoys failed this round"
             if node scripts/build-mto.mjs out/mto.json; then
               (
                 cd out
