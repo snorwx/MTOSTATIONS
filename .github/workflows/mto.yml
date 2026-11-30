@@ -44,6 +44,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
       - name: Collect and publish every ten minutes for about an hour
         run: |
+          # a source that fails quickly gets a second try; one that hangs is given up on for this round
+          collect() {
+            local began=$(date +%s)
+            # nothing is started more than four minutes into a round, so the round is published well before the next
+            if [ $((began - round)) -gt 240 ]; then echo "$3 skipped this round"; return; fi
+            timeout 100 node "$1" "$2" && return
+            if [ $(($(date +%s) - began)) -lt 30 ]; then sleep 5; timeout 100 node "$1" "$2" && return; fi
+            echo "$3 failed this round"
+          }
           start=$(date +%s)
           first=1
           while :; do
@@ -51,16 +60,22 @@ jobs:
             # a run that starts well before the next mark collects straight away
             if [ "$first" != 1 ] || [ "$wait" -le 300 ]; then sleep "$wait"; fi
             first=0
-            timeout 300 node scripts/build-mping.mjs out/mping.json || echo "mPING failed this round"
-            timeout 300 node scripts/build-aviation.mjs out/aviation.json || echo "aviation failed this round"
-            timeout 300 node scripts/build-aviation-us.mjs out/aviation-us.json || echo "US aviation failed this round"
-            timeout 300 node scripts/build-taf.mjs out/taf.json || echo "TAFs failed this round"
-            timeout 300 node scripts/build-metar.mjs out/metar.json || echo "METARs failed this round"
-            timeout 300 node scripts/build-pirep.mjs out/pireps.json || echo "pilot reports failed this round"
-            timeout 300 node scripts/build-winds.mjs out/winds.json || echo "upper winds failed this round"
-            timeout 300 node scripts/build-gfa.mjs out/gfa.json || echo "area forecasts failed this round"
-            timeout 300 node scripts/build-buoys.mjs out/buoys.json || echo "buoys failed this round"
-            timeout 300 node scripts/build-mto.mjs out/mto.json || echo "MTO stations failed this round"
+            round=$(date +%s)
+            # the sources are collected side by side, so a slow one holds up nobody else; those that share
+            # Environment Canada's server take turns with each other
+            collect scripts/build-mping.mjs out/mping.json "mPING" &
+            collect scripts/build-aviation-us.mjs out/aviation-us.json "US aviation" &
+            collect scripts/build-buoys.mjs out/buoys.json "buoys" &
+            collect scripts/build-mto.mjs out/mto.json "MTO stations" &
+            (
+              collect scripts/build-aviation.mjs out/aviation.json "aviation"
+              collect scripts/build-taf.mjs out/taf.json "TAFs"
+              collect scripts/build-metar.mjs out/metar.json "METARs"
+              collect scripts/build-pirep.mjs out/pireps.json "pilot reports"
+              collect scripts/build-winds.mjs out/winds.json "upper winds"
+              collect scripts/build-gfa.mjs out/gfa.json "area forecasts"
+            ) &
+            wait
             # whatever was collected is published, whichever sources failed
             (
                 cd out
