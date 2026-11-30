@@ -83,6 +83,7 @@ async function past(id) {
 }
 
 let seeded = 0;
+let mended = 0;
 const queue = [...items];
 await Promise.all(
   Array.from({ length: 12 }, async () => {
@@ -100,18 +101,34 @@ await Promise.all(
         rows = await past(b.id);
         seeded++;
       }
-      if (!rows.some((r) => r.time === b.time)) rows.push(b);
-      // some stations report every six minutes; one reading per half hour is kept
+      // a break in what was collected is filled from what NDBC still holds, so a missed round leaves no hole
+      const newest = rows.reduce((m, r) => Math.max(m, r.time), 0);
+      if (rows.length && b.time - newest > 90 * 60_000) {
+        const have = new Set(rows.map((r) => r.time));
+        for (const r of await past(b.id)) if (!have.has(r.time)) rows.push(r);
+        mended++;
+      }
+      if (!rows.some((r) => r.time === b.time)) rows.push(Object.fromEntries(['time', ...FIELDS].flatMap((k) => (b[k] === undefined ? [] : [[k, b[k]]]))));
+      // some stations report every six minutes; one reading per half hour is kept. Waves come with only some of a
+      // buoy's reports, so the readings within a half hour are merged rather than the last one taken alone
       const slots = new Map();
-      for (const r of rows.sort((x, y) => x.time - y.time)) if (r.time > now - KEEP) slots.set(Math.floor(r.time / 18e5), r);
+      for (const r of rows.sort((x, y) => x.time - y.time)) if (r.time > now - KEEP) slots.set(Math.floor(r.time / 18e5), { ...slots.get(Math.floor(r.time / 18e5)), ...r });
       const kept = [...slots.values()];
       const next = { t: kept.map((r) => r.time) };
       for (const k of FIELDS) if (kept.some((r) => r[k] !== undefined)) next[k] = kept.map((r) => r[k] ?? null);
       writeFileSync(file, JSON.stringify(next));
+      // the newest report often comes without waves: the last ones measured in the past two hours go with it
+      if (b.wvht === undefined) {
+        const last = kept.findLast((r) => r.wvht !== undefined && b.time - r.time < 2 * 3600_000);
+        if (last) {
+          for (const k of ['wvht', 'dpd', 'apd', 'mwd']) if (last[k] !== undefined) b[k] = last[k];
+          b.wtime = last.time;
+        }
+      }
     }
   }),
 );
-console.log(`${seeded} histories started`);
+console.log(`${seeded} histories started, ${mended} mended`);
 // m/s, m, s, degrees true, hPa, °C, nautical miles, feet: as NDBC gives them
 writeFileSync(out, JSON.stringify({ updated: now, source: 'NOAA National Data Buoy Center', items }));
 console.log(`${items.length} buoys and marine stations`);

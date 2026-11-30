@@ -60,8 +60,9 @@ jobs:
             timeout 300 node scripts/build-winds.mjs out/winds.json || echo "upper winds failed this round"
             timeout 300 node scripts/build-gfa.mjs out/gfa.json || echo "area forecasts failed this round"
             timeout 300 node scripts/build-buoys.mjs out/buoys.json || echo "buoys failed this round"
-            if timeout 300 node scripts/build-mto.mjs out/mto.json; then
-              (
+            timeout 300 node scripts/build-mto.mjs out/mto.json || echo "MTO stations failed this round"
+            # whatever was collected is published, whichever sources failed
+            (
                 cd out
                 rm -rf .git
                 git init -q -b data
@@ -71,10 +72,7 @@ jobs:
                 git commit -q -m "MTO stations $(date -u +%FT%RZ)"
                 # one commit only, replaced each time, so the branch never grows
                 git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" data
-              ) || echo "publishing failed this round"
-            else
-              echo "collecting failed this round"
-            fi
+            ) || echo "publishing failed this round"
             [ $(($(date +%s) - start)) -lt 3000 ] || break
           done
         env:
