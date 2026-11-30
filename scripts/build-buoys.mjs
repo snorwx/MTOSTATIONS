@@ -64,17 +64,23 @@ mkdirSync(histDir, { recursive: true });
 const KEEP = 7 * 864e5;
 const FIELDS = Object.values(KEYS);
 
-/** What NDBC still holds for a station, newest first in its file: the past week of it. */
-async function past(id) {
-  const text = await get(`/data/realtime2/${id}.txt`).catch(() => '');
+/** A station's own file at NDBC, newest first: the past week of it, or only its newest hours when `bytes` is given. */
+async function past(id, bytes) {
+  const text = await fetch(`${NDBC}/data/realtime2/${id}.txt`, { signal: AbortSignal.timeout(30_000), headers: bytes ? { Range: `bytes=0-${bytes - 1}` } : {} })
+    .then((res) => (res.ok ? res.text() : ''))
+    .catch(() => '');
   const rows = [];
-  const head = text.split('\n', 1)[0].replace(/^#/, '').trim().split(/\s+/);
-  for (const line of text.split('\n').slice(2)) {
+  const all = text.split('\n');
+  // a part of the file ends mid-line
+  if (bytes) all.pop();
+  const head = all[0].replace(/^#/, '').trim().split(/\s+/);
+  for (const line of all.slice(2)) {
     const v = line.trim().split(/\s+/);
     if (v.length < head.length) continue;
     const r = Object.fromEntries(head.map((c, i) => [c, v[i]]));
     const time = Date.UTC(+r['YY'], +r.MM - 1, +r.DD, +r.hh, +r.mm);
     if (!(time > now - KEEP)) break;
+    if (time > now + 3600_000) continue;
     const row = { time };
     for (const [c, k] of Object.entries(KEYS)) if (r[c] !== undefined && r[c] !== 'MM' && Number.isFinite(+r[c])) row[k] = +r[c];
     rows.push(row);
@@ -84,6 +90,7 @@ async function past(id) {
 
 let seeded = 0;
 let mended = 0;
+let fresher = 0;
 const queue = [...items];
 await Promise.all(
   Array.from({ length: 12 }, async () => {
@@ -101,6 +108,17 @@ await Promise.all(
         rows = await past(b.id);
         seeded++;
       }
+      // the list of newest reports runs behind each station's own file, and often lacks the waves that file has: the
+      // station's last hours are read from there, and its newest reading taken when it is as new or newer
+      const recent = await past(b.id, 6000);
+      if (recent.length && recent[0].time >= b.time) {
+        if (recent[0].time > b.time) fresher++;
+        for (const k of FIELDS) delete b[k];
+        Object.assign(b, recent[0]);
+      }
+      const at = new Map(rows.map((r) => [r.time, r]));
+      for (const r of recent) at.set(r.time, { ...at.get(r.time), ...r });
+      rows = [...at.values()];
       // a break in what was collected is filled from what NDBC still holds, so a missed round leaves no hole
       const newest = rows.reduce((m, r) => Math.max(m, r.time), 0);
       if (rows.length && b.time - newest > 90 * 60_000) {
@@ -128,7 +146,7 @@ await Promise.all(
     }
   }),
 );
-console.log(`${seeded} histories started, ${mended} mended`);
+console.log(`${seeded} histories started, ${mended} mended, ${fresher} newer than the list`);
 // m/s, m, s, degrees true, hPa, °C, nautical miles, feet: as NDBC gives them
 writeFileSync(out, JSON.stringify({ updated: now, source: 'NOAA National Data Buoy Center', items }));
 console.log(`${items.length} buoys and marine stations`);
