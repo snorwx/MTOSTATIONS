@@ -8,8 +8,10 @@
 # past six hours of pilot reports over Canada (scripts/build-pirep.mjs).
 # Each round also collects the newest report from every buoy and coastal marine station (scripts/build-buoys.mjs).
 # Each run also checks for a new daily snow and ice analysis (scripts/build-snow.mjs) and publishes it beside them.
-# GitHub's own timer proved unreliable here, so each run collects six times, ten minutes apart, and then
-# starts the next run itself. The hourly timer is only a backup that restarts the chain if it ever breaks.
+# GitHub's own timer proved unreliable here, so each run queues the next run before it starts collecting; the
+# queued run waits for this one to end and then takes over, even if this one fails or is stopped for running
+# long. Rounds are tied to the clock (every ten minutes on the :00, :10, ...) rather than to how long the last
+# round took, so slow rounds do not push the later ones back. The hourly timer is only a backup.
 name: MTO stations
 on:
   schedule:
@@ -20,7 +22,7 @@ permissions:
   actions: write
 concurrency:
   group: mto
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   collect:
     runs-on: ubuntu-latest
@@ -36,19 +38,29 @@ jobs:
           rm -rf out/.git
       - name: Fetch today's snow and ice analysis, if it is new
         run: node scripts/build-snow.mjs out/snow.bin.gz || echo "snow and ice failed this run"
-      - name: Collect and publish, six times
+      - name: Queue the next run
+        run: gh workflow run mto.yml --repo "${{ github.repository }}" --ref "${{ github.ref_name }}" || echo "could not queue the next run"
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Collect and publish every ten minutes for about an hour
         run: |
-          for round in 1 2 3 4 5 6; do
-            node scripts/build-mping.mjs out/mping.json || echo "mPING failed this round"
-            node scripts/build-aviation.mjs out/aviation.json || echo "aviation failed this round"
-            node scripts/build-aviation-us.mjs out/aviation-us.json || echo "US aviation failed this round"
-            node scripts/build-taf.mjs out/taf.json || echo "TAFs failed this round"
-            node scripts/build-metar.mjs out/metar.json || echo "METARs failed this round"
-            node scripts/build-pirep.mjs out/pireps.json || echo "pilot reports failed this round"
-            node scripts/build-winds.mjs out/winds.json || echo "upper winds failed this round"
-            node scripts/build-gfa.mjs out/gfa.json || echo "area forecasts failed this round"
-            node scripts/build-buoys.mjs out/buoys.json || echo "buoys failed this round"
-            if node scripts/build-mto.mjs out/mto.json; then
+          start=$(date +%s)
+          first=1
+          while :; do
+            wait=$((600 - $(date +%s) % 600))
+            # a run that starts well before the next mark collects straight away
+            if [ "$first" != 1 ] || [ "$wait" -le 300 ]; then sleep "$wait"; fi
+            first=0
+            timeout 300 node scripts/build-mping.mjs out/mping.json || echo "mPING failed this round"
+            timeout 300 node scripts/build-aviation.mjs out/aviation.json || echo "aviation failed this round"
+            timeout 300 node scripts/build-aviation-us.mjs out/aviation-us.json || echo "US aviation failed this round"
+            timeout 300 node scripts/build-taf.mjs out/taf.json || echo "TAFs failed this round"
+            timeout 300 node scripts/build-metar.mjs out/metar.json || echo "METARs failed this round"
+            timeout 300 node scripts/build-pirep.mjs out/pireps.json || echo "pilot reports failed this round"
+            timeout 300 node scripts/build-winds.mjs out/winds.json || echo "upper winds failed this round"
+            timeout 300 node scripts/build-gfa.mjs out/gfa.json || echo "area forecasts failed this round"
+            timeout 300 node scripts/build-buoys.mjs out/buoys.json || echo "buoys failed this round"
+            if timeout 300 node scripts/build-mto.mjs out/mto.json; then
               (
                 cd out
                 rm -rf .git
@@ -63,14 +75,7 @@ jobs:
             else
               echo "collecting failed this round"
             fi
-            [ "$round" = 6 ] || sleep 590
+            [ $(($(date +%s) - start)) -lt 3000 ] || break
           done
         env:
           MPING_TOKEN: ${{ secrets.MPING_TOKEN }}
-      - name: Start the next run
-        if: ${{ !cancelled() }}
-        run: |
-          sleep 570
-          gh workflow run mto.yml --repo "${{ github.repository }}" --ref "${{ github.ref_name }}"
-        env:
-          GH_TOKEN: ${{ github.token }}
