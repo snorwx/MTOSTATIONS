@@ -64,10 +64,12 @@ export function parse(text) {
       t = num(f[3]);
       spread = num(f[4]);
       if (wind(num(f[10]), num(f[8]))) winds.push([p, null, num(f[10]), num(f[8])]);
-    } else if (f[7] === '-1' && f[8] === '-1') {
+    } else if ((f[7] === '-1' && f[8] === '-1') || (f[8] === '-1' && f[9] === '-1')) {
+      // a level between the standard ones; a few carry a wind (from, knots) where the others have zeros
       if (elev === undefined) continue;
       t = num(f[1]);
       spread = num(f[2]);
+      if (f[7] !== '-1' && num(f[7]) > 0 && wind(num(f[6]), num(f[7]))) winds.push([p, null, num(f[6]), num(f[7])]);
     } else if (f.length >= 8 && num(f[7]) > 0 && num(f[7]) <= 100) {
       // the ground, or a standard level beside it, with its height written out
       t = num(f[4]);
@@ -80,6 +82,8 @@ export function parse(text) {
     } else continue;
     if (!(t > -120 && t < 60) || !(spread >= 0 && spread < 80)) continue;
     if (levels.length && p >= levels[levels.length - 1][0]) continue;
+    // a row laid out some other way reads as a wild jump: left out rather than passed on
+    if (levels.length && Math.abs(t - levels[levels.length - 1][1]) > 15 && levels[levels.length - 1][0] - p < 40) continue;
     levels.push([p, t, Math.round((t - spread) * 10) / 10]);
   }
   for (const line of lower.split('\n').slice(2)) {
