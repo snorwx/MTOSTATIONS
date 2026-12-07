@@ -11,6 +11,7 @@
 # and the flood messages on Ontario's flood map (scripts/build-flood.mjs), so visitors need not each ask those servers.
 # Each round also collects Ontario 511's current road conditions through its API (scripts/build-roads-on.mjs) when the
 # ON511_KEY secret is set. Its forecast driving conditions are not in the API, and its website answers 403 to these runners.
+# Each round also collects the newest balloon soundings from Canadian upper-air stations (scripts/build-raob.mjs).
 # Each run also checks for a new daily snow and ice analysis (scripts/build-snow.mjs) and publishes it beside them.
 # GitHub's own timer proved unreliable here, so each run queues the next run before it starts collecting; the
 # queued run waits for this one to end and then takes over, even if this one fails or is stopped for running
@@ -81,6 +82,7 @@ jobs:
               collect scripts/build-pirep.mjs out/pireps.json "pilot reports"
               collect scripts/build-winds.mjs out/winds.json "upper winds"
               collect scripts/build-gfa.mjs out/gfa.json "area forecasts"
+              collect scripts/build-raob.mjs out/raob.json "balloon soundings"
             ) &
             wait
             # whatever was collected is published, whichever sources failed
