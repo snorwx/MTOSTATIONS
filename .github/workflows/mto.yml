@@ -9,6 +9,7 @@
 # Each round also collects the newest report from every buoy and coastal marine station (scripts/build-buoys.mjs).
 # Each round also collects every US rain gauge's newest report from the Iowa Environmental Mesonet (scripts/build-rain.mjs)
 # and the flood messages on Ontario's flood map (scripts/build-flood.mjs), so visitors need not each ask those servers.
+# Each round also collects Ontario 511's forecast driving conditions (scripts/build-roads.mjs), which no browser may read directly.
 # Each run also checks for a new daily snow and ice analysis (scripts/build-snow.mjs) and publishes it beside them.
 # GitHub's own timer proved unreliable here, so each run queues the next run before it starts collecting; the
 # queued run waits for this one to end and then takes over, even if this one fails or is stopped for running
@@ -71,6 +72,7 @@ jobs:
             collect scripts/build-mto.mjs out/mto.json "MTO stations" &
             collect scripts/build-rain.mjs out/rain.json "rain gauges" &
             collect scripts/build-flood.mjs out/flood-on.json "Ontario flood messages" &
+            collect scripts/build-roads.mjs out/roads-on.json "Ontario forecast road conditions" &
             (
               collect scripts/build-aviation.mjs out/aviation.json "aviation"
               collect scripts/build-taf.mjs out/taf.json "TAFs"
