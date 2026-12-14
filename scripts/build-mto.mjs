@@ -2,7 +2,9 @@
 // each station's readings in hist/<station>.json beside it.
 // Environment Canada republishes the network as one XML file per station on a server that browsers on
 // other sites may not read, so a scheduled job (.github/workflows/mto.yml) runs this and publishes the result.
-// Run by hand: node scripts/build-mto.mjs [output file]
+// Run by hand: node scripts/build-mto.mjs [output file] [partner folder] [hours a reading stays current]
+// The same script collects any partner network published this way: the folder defaults to on-mto, and
+// mb-firewx (Manitoba's fire weather stations, which arrive about 85 minutes late) is collected with it.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 
@@ -36,13 +38,15 @@ async function pool(items, size, job) {
   return out;
 }
 
+const NET = process.argv[3] ?? 'on-mto';
+const FRESH = (+process.argv[4] || 2) * 3600e3;
 const now = Date.now();
 // the folder is per UTC day, so just after midnight a station's newest file is still in yesterday's
 const days = [day(now), day(now - 864e5)];
-const dir = (d) => `${ROOT}/${d}/WXO-DD/observations/swob-ml/partners/on-mto/${d}/`;
+const dir = (d) => `${ROOT}/${d}/WXO-DD/observations/swob-ml/partners/${NET}/${d}/`;
 const lists = await Promise.all(days.map((d) => text(dir(d))));
 const ids = [...new Set(lists.flatMap((html) => links(html, /href="([a-z0-9]+)\/"/g)))];
-if (!ids.length) throw new Error('No MTO station folders found');
+if (!ids.length) throw new Error(`No ${NET} station folders found`);
 
 // SWOB element name -> our field; the first name present wins
 const FIELDS = {
@@ -51,7 +55,7 @@ const FIELDS = {
   rh: ['rel_hum'],
   wind: ['avg_wnd_spd_10m_pst10mts', 'avg_wnd_spd_10m_pst2mts'],
   dir: ['avg_wnd_dir_10m_pst10mts', 'avg_wnd_dir_10m_pst2mts'],
-  gust: ['max_wnd_gst_spd_10m_pst10mts', 'max_wnd_spd_10m_pst10mts'],
+  gust: ['max_wnd_gst_spd_10m_pst10mts', 'max_wnd_spd_10m_pst10mts', 'max_wnd_spd_10m_pst1hr'],
   mslp: ['mslp'],
   precip: ['pcpn_amt_pst1hr'],
   snow: ['snw_dpth'],
@@ -76,7 +80,7 @@ function read(xml, id) {
         break;
       }
     }
-  return { id: el.get('msc_id') ?? id, name: el.get('stn_nam') ?? id, lon: +lon.toFixed(4), lat: +lat.toFixed(4), time, obs };
+  return { id: el.get('msc_id') ?? id, name: el.get('stn_nam') ?? id, region: el.get('prov'), source: el.get('data_pvdr'), lon: +lon.toFixed(4), lat: +lat.toFixed(4), time, obs };
 }
 
 const out = resolve(process.argv[2] ?? 'out/mto.json');
@@ -118,8 +122,8 @@ const stations = (
       const file = links(await text(base), /href="([^"]+swob\.xml)"/g).sort().pop();
       if (!file) continue;
       const got = read(await text(base + file), id);
-      // a station silent for two hours is left out rather than shown with an old reading
-      if (!got || !(now - got.time < 2 * 3600e3)) return null;
+      // a station silent for too long is left out rather than shown with an old reading
+      if (!got || !(now - got.time < FRESH)) return null;
       const past = [got];
       if (!existsSync(resolve(histDir, `${got.id}.json`)))
         for (let d = 0; d <= BACK; d++) {
@@ -140,6 +144,6 @@ const stations = (
   })
 ).filter(Boolean);
 
-if (!stations.length) throw new Error('No MTO station reported in the past two hours');
+if (!stations.length) throw new Error(`No ${NET} station reported in the past ${FRESH / 3600e3} hours`);
 writeFileSync(out, JSON.stringify({ built: now, stations }));
-console.log(`${stations.length} of ${ids.length} MTO stations written to ${out}`);
+console.log(`${stations.length} of ${ids.length} ${NET} stations written to ${out}`);
