@@ -1,5 +1,7 @@
 # Collects the Ontario MTO road weather stations every 10 minutes and publishes them as one file on the
 # "data" branch, which the site reads from raw.githubusercontent.com. Nothing is rebuilt or redeployed.
+# Each round also collects Manitoba's fire weather stations the same way (out/swob-mb.json), which Environment Canada's
+# API does not carry.
 # Each round also collects the last three hours of mPING reports (scripts/build-mping.mjs) when the MPING_TOKEN secret is set.
 # Each round also collects the SIGMETs and AIRMETs in force over Canada (scripts/build-aviation.mjs).
 # Each round also collects the SIGMETs and AIRMETs in force over the United States (scripts/build-aviation-us.mjs).
@@ -53,10 +55,13 @@ jobs:
           collect() {
             local began=$(date +%s)
             # nothing is started more than four minutes into a round, so the round is published well before the next
-            if [ $((began - round)) -gt 240 ]; then echo "$3 skipped this round"; return; fi
-            timeout 100 node "$1" "$2" && return
-            if [ $(($(date +%s) - began)) -lt 30 ]; then sleep 5; timeout 100 node "$1" "$2" && return; fi
-            echo "$3 failed this round"
+            local name=$3
+            if [ $((began - round)) -gt 240 ]; then echo "$name skipped this round"; return; fi
+            local script=$1 out=$2
+            shift 3
+            timeout 100 node "$script" "$out" "$@" && return
+            if [ $(($(date +%s) - began)) -lt 30 ]; then sleep 5; timeout 100 node "$script" "$out" "$@" && return; fi
+            echo "$name failed this round"
           }
           start=$(date +%s)
           first=1
@@ -83,6 +88,7 @@ jobs:
               collect scripts/build-winds.mjs out/winds.json "upper winds"
               collect scripts/build-gfa.mjs out/gfa.json "area forecasts"
               collect scripts/build-raob.mjs out/raob.json "balloon soundings"
+              collect scripts/build-mto.mjs out/swob-mb.json "Manitoba fire weather stations" mb-firewx 3
             ) &
             wait
             # whatever was collected is published, whichever sources failed
