@@ -90,8 +90,14 @@ const KEEP = 7 * 864e5;
 // a station with no history yet is given the past three days, one reading an hour
 const BACK = 3;
 
-/** Adds readings to a station's history file (one list per reading, oldest first) and drops what is over a week old. */
-function remember(id, readings) {
+// the workflow gives a round 100 seconds, so filling in a new station's past stops early and carries on next round
+const UNTIL = now + 60_000;
+
+/**
+ * Adds readings to a station's history file (one list per reading, oldest first) and drops what is over a week old.
+ * `back` is how many of a new station's past days are filled in so far; a file without it is complete.
+ */
+function remember(id, readings, back) {
   const file = resolve(histDir, `${id}.json`);
   let h = { t: [] };
   if (existsSync(file))
@@ -111,10 +117,24 @@ function remember(id, readings) {
   const kept = rows.filter((r) => r.time > now - KEEP).sort((a, b) => a.time - b.time);
   const next = { t: kept.map((r) => r.time) };
   for (const k of keys) if (kept.some((r) => r.obs[k] !== undefined)) next[k] = kept.map((r) => r.obs[k] ?? null);
+  back ??= h.back;
+  if (back !== undefined && back <= BACK) next.back = back;
   writeFileSync(file, JSON.stringify(next));
 }
 
-const stations = (
+/** How many of a station's past days are already filled in; one with no file yet has none. */
+function filled(id) {
+  const file = resolve(histDir, `${id}.json`);
+  if (!existsSync(file)) return 0;
+  try {
+    return JSON.parse(readFileSync(file, 'utf8')).back ?? BACK + 1;
+  } catch {
+    return 0;
+  }
+}
+
+// the newest reading of every station first, so the file is written whatever becomes of the past readings
+const found = (
   await pool(ids, 12, async (id) => {
     for (let i = 0; i < days.length; i++) {
       if (!lists[i].includes(`href="${id}/"`)) continue;
@@ -124,26 +144,32 @@ const stations = (
       const got = read(await text(base + file), id);
       // a station silent for too long is left out rather than shown with an old reading
       if (!got || !(now - got.time < FRESH)) return null;
-      const past = [got];
-      if (!existsSync(resolve(histDir, `${got.id}.json`)))
-        for (let d = 0; d <= BACK; d++) {
-          const folder = `${dir(day(now - d * 864e5))}${id}/`;
-          const hourly = new Map();
-          // file names start with the day and time, so the first of each hour is kept
-          for (const f of links(await text(folder).catch(() => ''), /href="([^"]+swob\.xml)"/g).sort()) if (!hourly.has(f.slice(0, 13))) hourly.set(f.slice(0, 13), f);
-          for (const f of hourly.values()) {
-            if (f === file) continue;
-            const old = read(await text(folder + f).catch(() => ''), id);
-            if (old) past.push(old);
-          }
-        }
-      remember(got.id, past);
-      return got;
+      return { id, file, got };
     }
     return null;
   })
 ).filter(Boolean);
+const stations = found.map((f) => f.got);
 
 if (!stations.length) throw new Error(`No ${NET} station reported in the past ${FRESH / 3600e3} hours`);
 writeFileSync(out, JSON.stringify({ built: now, stations }));
 console.log(`${stations.length} of ${ids.length} ${NET} stations written to ${out}`);
+
+// then the history: a day at a time for a new station, so a round that runs out of time keeps what it has
+await pool(found, 12, async ({ id, file, got }) => {
+  let back = filled(got.id);
+  remember(got.id, [got], back);
+  for (; back <= BACK && Date.now() < UNTIL; back++) {
+    const folder = `${dir(day(now - back * 864e5))}${id}/`;
+    const hourly = new Map();
+    // file names start with the day and time, so the first of each hour is kept
+    for (const f of links(await text(folder), /href="([^"]+swob\.xml)"/g).sort()) if (!hourly.has(f.slice(0, 13))) hourly.set(f.slice(0, 13), f);
+    const past = [];
+    for (const f of hourly.values()) {
+      if (f === file) continue;
+      const old = read(await text(folder + f).catch(() => ''), id);
+      if (old) past.push(old);
+    }
+    remember(got.id, past, back + 1);
+  }
+});
