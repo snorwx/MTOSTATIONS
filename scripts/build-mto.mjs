@@ -95,9 +95,10 @@ const UNTIL = now + 60_000;
 
 /**
  * Adds readings to a station's history file (one list per reading, oldest first) and drops what is over a week old.
- * `back` is how many of a new station's past days are filled in so far; a file without it is complete.
+ * `back` is how many of a new station's past days are filled in so far, counted back from the day `from` on which
+ * the filling began; a file without them is complete.
  */
-function remember(id, readings, back) {
+function remember(id, readings, back, from) {
   const file = resolve(histDir, `${id}.json`);
   let h = { t: [] };
   if (existsSync(file))
@@ -118,18 +119,23 @@ function remember(id, readings, back) {
   const next = { t: kept.map((r) => r.time) };
   for (const k of keys) if (kept.some((r) => r.obs[k] !== undefined)) next[k] = kept.map((r) => r.obs[k] ?? null);
   back ??= h.back;
-  if (back !== undefined && back <= BACK) next.back = back;
+  if (back !== undefined && back <= BACK) {
+    next.back = back;
+    next.from = from ?? h.from;
+  }
   writeFileSync(file, JSON.stringify(next));
 }
 
-/** How many of a station's past days are already filled in; one with no file yet has none. */
+/** How many of a station's past days are already filled in, and the day they are counted back from; one with no file yet has none. */
 function filled(id) {
   const file = resolve(histDir, `${id}.json`);
-  if (!existsSync(file)) return 0;
+  const none = { back: 0, from: now };
+  if (!existsSync(file)) return none;
   try {
-    return JSON.parse(readFileSync(file, 'utf8')).back ?? BACK + 1;
+    const h = JSON.parse(readFileSync(file, 'utf8'));
+    return { back: h.back ?? BACK + 1, from: h.from ?? now };
   } catch {
-    return 0;
+    return none;
   }
 }
 
@@ -157,10 +163,10 @@ console.log(`${stations.length} of ${ids.length} ${NET} stations written to ${ou
 
 // then the history: a day at a time for a new station, so a round that runs out of time keeps what it has
 await pool(found, 12, async ({ id, file, got }) => {
-  let back = filled(got.id);
-  remember(got.id, [got], back);
+  let { back, from } = filled(got.id);
+  remember(got.id, [got], back, from);
   for (; back <= BACK && Date.now() < UNTIL; back++) {
-    const folder = `${dir(day(now - back * 864e5))}${id}/`;
+    const folder = `${dir(day(from - back * 864e5))}${id}/`;
     const hourly = new Map();
     // file names start with the day and time, so the first of each hour is kept
     for (const f of links(await text(folder), /href="([^"]+swob\.xml)"/g).sort()) if (!hourly.has(f.slice(0, 13))) hourly.set(f.slice(0, 13), f);
@@ -170,6 +176,6 @@ await pool(found, 12, async ({ id, file, got }) => {
       const old = read(await text(folder + f).catch(() => ''), id);
       if (old) past.push(old);
     }
-    remember(got.id, past, back + 1);
+    remember(got.id, past, back + 1, from);
   }
 });
